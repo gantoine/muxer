@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.os.Build
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
@@ -15,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import com.gantoine.muxer.BubbleActivity
 import com.gantoine.muxer.R
 import com.gantoine.muxer.data.Mac
@@ -44,8 +46,10 @@ class Notifier(
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannels(
             listOf(
-                channel(APPROVALS_CHANNEL, R.string.channel_approvals, R.string.channel_approvals_description, NotificationManager.IMPORTANCE_HIGH),
-                channel(COMPLETIONS_CHANNEL, R.string.channel_completions, R.string.channel_completions_description, NotificationManager.IMPORTANCE_HIGH),
+                channel(APPROVALS_CHANNEL, R.string.channel_approvals, R.string.channel_approvals_description, NotificationManager.IMPORTANCE_HIGH)
+                    .withAlert(R.raw.approval, APPROVAL_VIBRATION),
+                channel(COMPLETIONS_CHANNEL, R.string.channel_completions, R.string.channel_completions_description, NotificationManager.IMPORTANCE_DEFAULT)
+                    .withAlert(R.raw.completion, COMPLETION_VIBRATION),
                 channel(ALERTS_CHANNEL, R.string.channel_alerts, R.string.channel_alerts_description, NotificationManager.IMPORTANCE_HIGH),
             ),
         )
@@ -59,6 +63,16 @@ class Notifier(
 
     private fun channel(id: String, name: Int, description: Int, importance: Int) =
         NotificationChannel(id, context.getString(name), importance).apply { this.description = context.getString(description) }
+
+    private fun NotificationChannel.withAlert(sound: Int, vibration: LongArray) = apply {
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        setSound("android.resource://${context.packageName}/$sound".toUri(), attributes)
+        enableVibration(true)
+        vibrationPattern = vibration
+    }
 
     fun canNotify(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -190,7 +204,7 @@ class Notifier(
 
     fun showApprovalFailed(macName: String, approval: ApprovalTarget, message: String) {
         if (!canNotify()) return
-        val built = NotificationCompat.Builder(context, APPROVALS_CHANNEL)
+        val built = NotificationCompat.Builder(context, ALERTS_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Your answer didn't reach $macName")
             .setContentText(message)
@@ -198,7 +212,7 @@ class Notifier(
             .setAutoCancel(true)
             .setGroup(approval.macId)
             .setContentIntent(openTerminalIntent(approval.macId, approval.workspaceId, approval.surfaceId, approvalNotificationId(approval.approvalId)))
-            .hiddenOnLockScreen(context, requireUnlock(), APPROVALS_CHANNEL, LockScreenText.NEW_NOTIFICATION)
+            .hiddenOnLockScreen(context, requireUnlock(), ALERTS_CHANNEL, LockScreenText.NEW_NOTIFICATION)
             .build()
         post(approvalNotificationId(approval.approvalId), built)
     }
@@ -327,6 +341,10 @@ class Notifier(
         private const val YOU_KEY = "you"
         private const val APP_KEY = "muxer"
         private const val BUBBLE_HEIGHT_DP = 600
+
+        // Off/on pairs in milliseconds, starting with a pause: approvals buzz twice firmly, completions once briefly.
+        private val APPROVAL_VIBRATION = longArrayOf(0, 180, 120, 180)
+        private val COMPLETION_VIBRATION = longArrayOf(0, 80)
 
         fun mutableFlag(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
     }
